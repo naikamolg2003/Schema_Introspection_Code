@@ -1,1 +1,208 @@
-{}
+{
+  "dictionary_item_added": {
+    "root['tables']['customer_audit']": {
+      "columns": [
+        {
+          "name": "audit_id",
+          "type": "integer",
+          "width": null
+        },
+        {
+          "name": "customer_id",
+          "type": "integer",
+          "width": null
+        },
+        {
+          "name": "action",
+          "type": "text",
+          "width": null
+        },
+        {
+          "name": "changed_at",
+          "type": "timestamp without time zone",
+          "width": null
+        }
+      ],
+      "indexes": [
+        {
+          "definition": "CREATE UNIQUE INDEX customer_audit_pkey ON public.customer_audit USING btree (audit_id)",
+          "name": "customer_audit_pkey"
+        }
+      ],
+      "keys": [
+        {
+          "column": "audit_id",
+          "type": "PRIMARY KEY"
+        }
+      ],
+      "triggers": []
+    }
+  },
+  "values_changed": {
+    "root['sequences'][0]['name']": {
+      "new_value": "customer_id_seq",
+      "old_value": "customers_id_seq"
+    },
+    "root['sequences'][0]['used_in'][0]['column']": {
+      "new_value": "customer_id",
+      "old_value": "id"
+    },
+    "root['sequences'][0]['used_in'][0]['default']": {
+      "new_value": "nextval('customer_id_seq'::regclass)",
+      "old_value": "nextval('customers_id_seq'::regclass)"
+    },
+    "root['tables']['customers']['indexes'][0]['definition']": {
+      "new_value": "CREATE UNIQUE INDEX customers_pkey ON public.customers USING btree (customer_id)",
+      "old_value": "CREATE UNIQUE INDEX customers_pkey ON public.customers USING btree (id)"
+    },
+    "root['tables']['customers']['keys'][0]['column']": {
+      "new_value": "customer_id",
+      "old_value": "id"
+    },
+    "root['tables']['customers']['columns'][0]": {
+      "new_value": {
+        "name": "customer_id",
+        "type": "integer",
+        "width": null
+      },
+      "old_value": {
+        "name": "id",
+        "type": "bigint",
+        "width": null
+      }
+    },
+    "root['tables']['customers']['columns'][3]": {
+      "new_value": {
+        "name": "phone_number",
+        "type": "character varying",
+        "width": 15
+      },
+      "old_value": {
+        "name": "billing_address",
+        "type": "text",
+        "width": null
+      }
+    },
+    "root['tables']['customers']['columns'][1]": {
+      "new_value": {
+        "name": "full_name",
+        "type": "character varying",
+        "width": 100
+      },
+      "old_value": {
+        "name": "name",
+        "type": "text",
+        "width": null
+      }
+    },
+    "root['tables']['customers']['columns'][4]": {
+      "new_value": {
+        "name": "signup_date",
+        "type": "timestamp without time zone",
+        "width": null
+      },
+      "old_value": {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "width": null
+      }
+    }
+  },
+  "iterable_item_added": {
+    "root['functions'][0]": {
+      "definition": "CREATE OR REPLACE FUNCTION public.auto_calculate_line_amount()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\r\nBEGIN\r\n    NEW.line_amount := (NEW.quantity * NEW.unit_price) * (1 + NEW.tax_rate / 100) - NEW.discount;\r\n    RETURN NEW;\r\nEND;\r\n$function$",
+      "name": "auto_calculate_line_amount"
+    },
+    "root['functions'][1]": {
+      "definition": "CREATE OR REPLACE FUNCTION public.log_payment_status()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\r\nBEGIN\r\n    RAISE NOTICE 'Payment status changed for invoice %: %', NEW.invoice_id, NEW.status;\r\n    RETURN NEW;\r\nEND;\r\n$function$",
+      "name": "log_payment_status"
+    },
+    "root['functions'][2]": {
+      "definition": "CREATE OR REPLACE FUNCTION public.is_high_value_payment(payment_id bigint)\n RETURNS boolean\n LANGUAGE plpgsql\nAS $function$\r\nDECLARE\r\n    amt NUMERIC;\r\nBEGIN\r\n    SELECT amount INTO amt FROM payments WHERE id = payment_id;\r\n    RETURN amt > 10000;\r\nEND;\r\n$function$",
+      "name": "is_high_value_payment"
+    },
+    "root['functions'][4]": {
+      "definition": "CREATE OR REPLACE FUNCTION public.log_customer_change()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\r\nBEGIN\r\n    INSERT INTO customer_audit (customer_id, action)\r\n    VALUES (NEW.customer_id, TG_OP);\r\n    RETURN NEW;\r\nEND;\r\n$function$",
+      "name": "log_customer_change"
+    },
+    "root['functions'][5]": {
+      "definition": "CREATE OR REPLACE FUNCTION public.is_valid_email(email text)\n RETURNS boolean\n LANGUAGE plpgsql\nAS $function$\r\nBEGIN\r\n    RETURN email ~* '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$';\r\nEND;\r\n$function$",
+      "name": "is_valid_email"
+    },
+    "root['procedures'][0]": {
+      "definition": "CREATE OR REPLACE PROCEDURE public.apply_bulk_discount(IN min_quantity numeric, IN discount_rate numeric)\n LANGUAGE plpgsql\nAS $procedure$\r\nBEGIN\r\n    UPDATE invoice_lines\r\n    SET discount = (quantity * unit_price) * discount_rate / 100\r\n    WHERE quantity >= min_quantity;\r\nEND;\r\n$procedure$",
+      "name": "apply_bulk_discount"
+    },
+    "root['procedures'][1]": {
+      "definition": "CREATE OR REPLACE PROCEDURE public.insert_bulk_customers(IN data json)\n LANGUAGE plpgsql\nAS $procedure$\r\nDECLARE\r\n    item JSON;\r\nBEGIN\r\n    FOR item IN SELECT * FROM json_array_elements(data)\r\n    LOOP\r\n        INSERT INTO customers (full_name, email, phone_number)\r\n        VALUES (\r\n            item->>'full_name',\r\n            item->>'email',\r\n            item->>'phone_number'\r\n        );\r\n    END LOOP;\r\nEND;\r\n$procedure$",
+      "name": "insert_bulk_customers"
+    },
+    "root['sequences'][1]": {
+      "name": "customer_audit_audit_id_seq",
+      "owner": "postgres",
+      "used_in": [
+        {
+          "column": "audit_id",
+          "default": "nextval('customer_audit_audit_id_seq'::regclass)",
+          "table": "customer_audit"
+        }
+      ]
+    },
+    "root['tables']['customers']['columns'][5]": {
+      "name": "is_active",
+      "type": "boolean",
+      "width": null
+    },
+    "root['tables']['customers']['columns'][6]": {
+      "name": "loyalty_points",
+      "type": "integer",
+      "width": null
+    },
+    "root['tables']['customers']['triggers'][0]": {
+      "definition": "CREATE TRIGGER customer_audit_trigger AFTER INSERT OR UPDATE ON public.customers FOR EACH ROW EXECUTE FUNCTION log_customer_change()",
+      "name": "customer_audit_trigger"
+    },
+    "root['tables']['invoice_lines']['columns'][8]": {
+      "name": "tax_rate",
+      "type": "numeric",
+      "width": null
+    },
+    "root['tables']['invoice_lines']['columns'][9]": {
+      "name": "discount",
+      "type": "numeric",
+      "width": null
+    },
+    "root['tables']['invoice_lines']['triggers'][0]": {
+      "definition": "CREATE TRIGGER trg_calc_line_amount BEFORE INSERT OR UPDATE ON public.invoice_lines FOR EACH ROW EXECUTE FUNCTION auto_calculate_line_amount()",
+      "name": "trg_calc_line_amount"
+    },
+    "root['tables']['payments']['columns'][5]": {
+      "name": "status",
+      "type": "character varying",
+      "width": 20
+    },
+    "root['tables']['payments']['columns'][6]": {
+      "name": "reference",
+      "type": "text",
+      "width": null
+    },
+    "root['tables']['payments']['triggers'][0]": {
+      "definition": "CREATE TRIGGER trg_log_payment_status AFTER UPDATE OF status ON public.payments FOR EACH ROW EXECUTE FUNCTION log_payment_status()",
+      "name": "trg_log_payment_status"
+    }
+  },
+  "iterable_item_removed": {
+    "root['tables']['invoices']['keys'][1]": {
+      "column": "customer_id",
+      "type": "FOREIGN KEY"
+    },
+    "root['tables']['phone_numbers']['keys'][2]": {
+      "column": "customer_id",
+      "type": "FOREIGN KEY"
+    },
+    "root['tables']['subscriptions']['keys'][1]": {
+      "column": "customer_id",
+      "type": "FOREIGN KEY"
+    }
+  }
+}

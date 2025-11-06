@@ -6,7 +6,7 @@ from datetime import datetime
 # === CONFIG ===
 SNAPSHOT_DIR = "./"
 OLD_FILE = "schema_snapshot_v20251106_20251106T193844.json"
-NEW_FILE = "schema_snapshot_v20251106_20251106T194954.json"
+NEW_FILE = "schema_snapshot_v20251106_20251106T201044.json"
 
 def load_json(path):
     with open(path, "r") as f:
