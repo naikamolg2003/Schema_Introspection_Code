@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>Schema Comparison Report</title>
+  <style>
+    body { font-family: Arial; padding: 20px; }
+    h2 { color: #2c3e50; }
+    .section { margin-bottom: 20px; }
+    pre { background: #f4f4f4; padding: 10px; border-radius: 5px; }
+    .toggle { cursor: pointer; color: #2980b9; }
+  </style>
+</head>
+<body>
+  <h1>📊 Schema Comparison Report</h1>
+  <p>Generated from <strong>schema_snapshot_v20251106_20251106T193844.json</strong> → <strong>schema_snapshot_v20251106_20251106T194954.json</strong></p>
+  <p>JSON diff: <code>schema_diff_v20251106_to_v20251106.json</code></p>
+
+<script>
+  document.querySelectorAll('.toggle').forEach(el => {
+    el.addEventListener('click', () => {
+      const next = el.nextElementSibling;
+      next.style.display = next.style.display === 'none' ? 'block' : 'none';
+    });
+  });
+</script>
+</body>
+</html>
