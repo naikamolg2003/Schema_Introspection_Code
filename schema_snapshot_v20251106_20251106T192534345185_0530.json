@@ -1,0 +1,595 @@
+{
+  "objects": {
+    "functions": [
+      {
+        "name": "calculate_charge",
+        "return_type": "record"
+      },
+      {
+        "name": "generate_invoice_for_customer",
+        "return_type": "bigint"
+      },
+      {
+        "name": "simulate_usage",
+        "return_type": "void"
+      }
+    ],
+    "sequences": [
+      "customers_id_seq",
+      "postpaid_plans_id_seq",
+      "phone_numbers_id_seq",
+      "subscriptions_id_seq",
+      "usage_records_id_seq",
+      "invoices_id_seq",
+      "invoice_lines_id_seq",
+      "payments_id_seq",
+      "tax_rates_id_seq"
+    ],
+    "tables": {
+      "customers": {
+        "columns": [
+          {
+            "name": "id",
+            "type": "bigint",
+            "width": null
+          },
+          {
+            "name": "name",
+            "type": "text",
+            "width": null
+          },
+          {
+            "name": "email",
+            "type": "text",
+            "width": null
+          },
+          {
+            "name": "billing_address",
+            "type": "text",
+            "width": null
+          },
+          {
+            "name": "created_at",
+            "type": "timestamp with time zone",
+            "width": null
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE UNIQUE INDEX customers_pkey ON public.customers USING btree (id)",
+            "name": "customers_pkey"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX customers_email_key ON public.customers USING btree (email)",
+            "name": "customers_email_key"
+          }
+        ],
+        "keys": [
+          {
+            "column": "id",
+            "type": "PRIMARY KEY"
+          },
+          {
+            "column": "email",
+            "type": "UNIQUE"
+          }
+        ],
+        "triggers": [
+          "RI_ConstraintTrigger_a_17204",
+          "RI_ConstraintTrigger_a_17205",
+          "RI_ConstraintTrigger_a_17218",
+          "RI_ConstraintTrigger_a_17219",
+          "RI_ConstraintTrigger_a_17263",
+          "RI_ConstraintTrigger_a_17264"
+        ]
+      },
+      "invoice_lines": {
+        "columns": [
+          {
+            "name": "id",
+            "type": "bigint",
+            "width": null
+          },
+          {
+            "name": "invoice_id",
+            "type": "bigint",
+            "width": null
+          },
+          {
+            "name": "subscription_id",
+            "type": "bigint",
+            "width": null
+          },
+          {
+            "name": "usage_record_id",
+            "type": "bigint",
+            "width": null
+          },
+          {
+            "name": "description",
+            "type": "text",
+            "width": null
+          },
+          {
+            "name": "quantity",
+            "type": "numeric",
+            "width": null
+          },
+          {
+            "name": "unit_price",
+            "type": "numeric",
+            "width": null
+          },
+          {
+            "name": "line_amount",
+            "type": "numeric",
+            "width": null
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE UNIQUE INDEX invoice_lines_pkey ON public.invoice_lines USING btree (id)",
+            "name": "invoice_lines_pkey"
+          }
+        ],
+        "keys": [
+          {
+            "column": "id",
+            "type": "PRIMARY KEY"
+          },
+          {
+            "column": "invoice_id",
+            "type": "FOREIGN KEY"
+          },
+          {
+            "column": "subscription_id",
+            "type": "FOREIGN KEY"
+          },
+          {
+            "column": "usage_record_id",
+            "type": "FOREIGN KEY"
+          }
+        ],
+        "triggers": [
+          "RI_ConstraintTrigger_c_17279",
+          "RI_ConstraintTrigger_c_17280",
+          "RI_ConstraintTrigger_c_17284",
+          "RI_ConstraintTrigger_c_17285",
+          "RI_ConstraintTrigger_c_17289",
+          "RI_ConstraintTrigger_c_17290"
+        ]
+      },
+      "invoices": {
+        "columns": [
+          {
+            "name": "id",
+            "type": "bigint",
+            "width": null
+          },
+          {
+            "name": "customer_id",
+            "type": "bigint",
+            "width": null
+          },
+          {
+            "name": "period_start",
+            "type": "date",
+            "width": null
+          },
+          {
+            "name": "period_end",
+            "type": "date",
+            "width": null
+          },
+          {
+            "name": "generated_at",
+            "type": "timestamp with time zone",
+            "width": null
+          },
+          {
+            "name": "total_before_tax",
+            "type": "numeric",
+            "width": null
+          },
+          {
+            "name": "tax_amount",
+            "type": "numeric",
+            "width": null
+          },
+          {
+            "name": "total_amount",
+            "type": "numeric",
+            "width": null
+          },
+          {
+            "name": "paid",
+            "type": "boolean",
+            "width": null
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE UNIQUE INDEX invoices_pkey ON public.invoices USING btree (id)",
+            "name": "invoices_pkey"
+          }
+        ],
+        "keys": [
+          {
+            "column": "id",
+            "type": "PRIMARY KEY"
+          },
+          {
+            "column": "customer_id",
+            "type": "FOREIGN KEY"
+          }
+        ],
+        "triggers": [
+          "RI_ConstraintTrigger_c_17265",
+          "RI_ConstraintTrigger_c_17266",
+          "RI_ConstraintTrigger_a_17277",
+          "RI_ConstraintTrigger_a_17278",
+          "RI_ConstraintTrigger_a_17300",
+          "RI_ConstraintTrigger_a_17301"
+        ]
+      },
+      "payments": {
+        "columns": [
+          {
+            "name": "id",
+            "type": "bigint",
+            "width": null
+          },
+          {
+            "name": "invoice_id",
+            "type": "bigint",
+            "width": null
+          },
+          {
+            "name": "paid_at",
+            "type": "timestamp with time zone",
+            "width": null
+          },
+          {
+            "name": "amount",
+            "type": "numeric",
+            "width": null
+          },
+          {
+            "name": "method",
+            "type": "character varying",
+            "width": 50
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE UNIQUE INDEX payments_pkey ON public.payments USING btree (id)",
+            "name": "payments_pkey"
+          }
+        ],
+        "keys": [
+          {
+            "column": "id",
+            "type": "PRIMARY KEY"
+          },
+          {
+            "column": "invoice_id",
+            "type": "FOREIGN KEY"
+          }
+        ],
+        "triggers": [
+          "RI_ConstraintTrigger_c_17302",
+          "RI_ConstraintTrigger_c_17303"
+        ]
+      },
+      "phone_numbers": {
+        "columns": [
+          {
+            "name": "id",
+            "type": "bigint",
+            "width": null
+          },
+          {
+            "name": "number",
+            "type": "character varying",
+            "width": 32
+          },
+          {
+            "name": "customer_id",
+            "type": "bigint",
+            "width": null
+          },
+          {
+            "name": "active",
+            "type": "boolean",
+            "width": null
+          },
+          {
+            "name": "created_at",
+            "type": "timestamp with time zone",
+            "width": null
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE UNIQUE INDEX phone_numbers_pkey ON public.phone_numbers USING btree (id)",
+            "name": "phone_numbers_pkey"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX phone_numbers_number_key ON public.phone_numbers USING btree (number)",
+            "name": "phone_numbers_number_key"
+          }
+        ],
+        "keys": [
+          {
+            "column": "id",
+            "type": "PRIMARY KEY"
+          },
+          {
+            "column": "number",
+            "type": "UNIQUE"
+          },
+          {
+            "column": "customer_id",
+            "type": "FOREIGN KEY"
+          }
+        ],
+        "triggers": [
+          "RI_ConstraintTrigger_c_17206",
+          "RI_ConstraintTrigger_c_17207",
+          "RI_ConstraintTrigger_a_17223",
+          "RI_ConstraintTrigger_a_17224"
+        ]
+      },
+      "postpaid_plans": {
+        "columns": [
+          {
+            "name": "id",
+            "type": "bigint",
+            "width": null
+          },
+          {
+            "name": "name",
+            "type": "text",
+            "width": null
+          },
+          {
+            "name": "monthly_rental",
+            "type": "numeric",
+            "width": null
+          },
+          {
+            "name": "call_per_minute",
+            "type": "numeric",
+            "width": null
+          },
+          {
+            "name": "sms_per_unit",
+            "type": "numeric",
+            "width": null
+          },
+          {
+            "name": "data_per_mb",
+            "type": "numeric",
+            "width": null
+          },
+          {
+            "name": "created_at",
+            "type": "timestamp with time zone",
+            "width": null
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE UNIQUE INDEX postpaid_plans_pkey ON public.postpaid_plans USING btree (id)",
+            "name": "postpaid_plans_pkey"
+          }
+        ],
+        "keys": [
+          {
+            "column": "id",
+            "type": "PRIMARY KEY"
+          }
+        ],
+        "triggers": [
+          "RI_ConstraintTrigger_a_17228",
+          "RI_ConstraintTrigger_a_17229"
+        ]
+      },
+      "subscriptions": {
+        "columns": [
+          {
+            "name": "id",
+            "type": "bigint",
+            "width": null
+          },
+          {
+            "name": "customer_id",
+            "type": "bigint",
+            "width": null
+          },
+          {
+            "name": "phone_number_id",
+            "type": "bigint",
+            "width": null
+          },
+          {
+            "name": "plan_id",
+            "type": "bigint",
+            "width": null
+          },
+          {
+            "name": "start_date",
+            "type": "date",
+            "width": null
+          },
+          {
+            "name": "end_date",
+            "type": "date",
+            "width": null
+          },
+          {
+            "name": "active",
+            "type": "boolean",
+            "width": null
+          },
+          {
+            "name": "created_at",
+            "type": "timestamp with time zone",
+            "width": null
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE UNIQUE INDEX subscriptions_pkey ON public.subscriptions USING btree (id)",
+            "name": "subscriptions_pkey"
+          }
+        ],
+        "keys": [
+          {
+            "column": "id",
+            "type": "PRIMARY KEY"
+          },
+          {
+            "column": "customer_id",
+            "type": "FOREIGN KEY"
+          },
+          {
+            "column": "phone_number_id",
+            "type": "FOREIGN KEY"
+          },
+          {
+            "column": "plan_id",
+            "type": "FOREIGN KEY"
+          }
+        ],
+        "triggers": [
+          "RI_ConstraintTrigger_c_17220",
+          "RI_ConstraintTrigger_c_17221",
+          "RI_ConstraintTrigger_c_17225",
+          "RI_ConstraintTrigger_c_17226",
+          "RI_ConstraintTrigger_c_17230",
+          "RI_ConstraintTrigger_c_17231",
+          "RI_ConstraintTrigger_a_17245",
+          "RI_ConstraintTrigger_a_17246",
+          "RI_ConstraintTrigger_a_17282",
+          "RI_ConstraintTrigger_a_17283"
+        ]
+      },
+      "tax_rates": {
+        "columns": [
+          {
+            "name": "id",
+            "type": "smallint",
+            "width": null
+          },
+          {
+            "name": "name",
+            "type": "text",
+            "width": null
+          },
+          {
+            "name": "rate",
+            "type": "numeric",
+            "width": null
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE UNIQUE INDEX tax_rates_pkey ON public.tax_rates USING btree (id)",
+            "name": "tax_rates_pkey"
+          }
+        ],
+        "keys": [
+          {
+            "column": "id",
+            "type": "PRIMARY KEY"
+          }
+        ],
+        "triggers": []
+      },
+      "usage_records": {
+        "columns": [
+          {
+            "name": "id",
+            "type": "bigint",
+            "width": null
+          },
+          {
+            "name": "subscription_id",
+            "type": "bigint",
+            "width": null
+          },
+          {
+            "name": "usage_type",
+            "type": "character varying",
+            "width": 10
+          },
+          {
+            "name": "usage_ts",
+            "type": "timestamp with time zone",
+            "width": null
+          },
+          {
+            "name": "duration_seconds",
+            "type": "integer",
+            "width": null
+          },
+          {
+            "name": "quantity",
+            "type": "numeric",
+            "width": null
+          },
+          {
+            "name": "unit_price",
+            "type": "numeric",
+            "width": null
+          },
+          {
+            "name": "charged_amount",
+            "type": "numeric",
+            "width": null
+          },
+          {
+            "name": "billed",
+            "type": "boolean",
+            "width": null
+          },
+          {
+            "name": "created_at",
+            "type": "timestamp with time zone",
+            "width": null
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE UNIQUE INDEX usage_records_pkey ON public.usage_records USING btree (id)",
+            "name": "usage_records_pkey"
+          },
+          {
+            "definition": "CREATE INDEX idx_usage_subscription_ts ON public.usage_records USING btree (subscription_id, usage_ts)",
+            "name": "idx_usage_subscription_ts"
+          }
+        ],
+        "keys": [
+          {
+            "column": "id",
+            "type": "PRIMARY KEY"
+          },
+          {
+            "column": "subscription_id",
+            "type": "FOREIGN KEY"
+          }
+        ],
+        "triggers": [
+          "RI_ConstraintTrigger_c_17247",
+          "RI_ConstraintTrigger_c_17248",
+          "RI_ConstraintTrigger_a_17287",
+          "RI_ConstraintTrigger_a_17288"
+        ]
+      }
+    },
+    "views": []
+  },
+  "schema_version": "v20251106",
+  "timestamp": "2025-11-06T19:25:34.345185+05:30"
+}
