@@ -1,13 +1,17 @@
-def fetch_table_details(cursor):
+def fetch_all_user_objects(cursor):
+    objects = {}
+
+    # Tables
     cursor.execute("""
         SELECT table_name
         FROM information_schema.tables
         WHERE table_schema = 'public' AND table_type = 'BASE TABLE';
     """)
     tables = [row[0] for row in cursor.fetchall()]
-    table_info = {}
+    objects["tables"] = {}
 
     for table in tables:
+        # Columns
         cursor.execute("""
             SELECT column_name, data_type, character_maximum_length
             FROM information_schema.columns
@@ -18,6 +22,7 @@ def fetch_table_details(cursor):
             for col in cursor.fetchall()
         ]
 
+        # Keys
         cursor.execute("""
             SELECT kcu.column_name, tc.constraint_type
             FROM information_schema.table_constraints tc
@@ -30,6 +35,7 @@ def fetch_table_details(cursor):
             for row in cursor.fetchall()
         ]
 
+        # Indexes
         cursor.execute("""
             SELECT indexname, indexdef
             FROM pg_indexes
@@ -40,54 +46,89 @@ def fetch_table_details(cursor):
             for row in cursor.fetchall()
         ]
 
+        # Triggers
         cursor.execute("""
-            SELECT tgname
-            FROM pg_trigger
-            WHERE tgrelid = %s::regclass;
+            SELECT tgname, pg_get_triggerdef(t.oid)
+            FROM pg_trigger t
+            WHERE tgrelid = %s::regclass AND NOT t.tgisinternal;
         """, (table,))
-        triggers = [row[0] for row in cursor.fetchall()]
+        triggers = [
+            {"name": row[0], "definition": row[1]}
+            for row in cursor.fetchall()
+        ]
 
-        table_info[table] = {
+        objects["tables"][table] = {
             "columns": columns,
             "keys": keys,
             "indexes": indexes,
             "triggers": triggers
         }
 
-    return table_info
-
-def fetch_views(cursor):
+    # Views
     cursor.execute("""
-        SELECT table_name
+        SELECT table_name, view_definition
         FROM information_schema.views
         WHERE table_schema = 'public';
     """)
-    return [row[0] for row in cursor.fetchall()]
-
-def fetch_sequences(cursor):
-    cursor.execute("""
-        SELECT sequence_name
-        FROM information_schema.sequences
-        WHERE sequence_schema = 'public';
-    """)
-    return [row[0] for row in cursor.fetchall()]
-
-def fetch_functions(cursor):
-    cursor.execute("""
-        SELECT routine_name, data_type
-        FROM information_schema.routines
-        WHERE routine_schema = 'public' AND routine_type = 'FUNCTION';
-    """)
-    return [
-        {"name": row[0], "return_type": row[1]}
+    objects["views"] = [
+        {"name": row[0], "definition": row[1]}
         for row in cursor.fetchall()
     ]
 
-def fetch_all_objects(connection):
-    cursor = connection.cursor()
-    return {
-        "tables": fetch_table_details(cursor),
-        "views": fetch_views(cursor),
-        "sequences": fetch_sequences(cursor),
-        "functions": fetch_functions(cursor)
-    }
+    # Sequences
+    cursor.execute("""
+        SELECT c.relname AS sequence_name,
+               pg_catalog.pg_get_userbyid(c.relowner) AS owner,
+               n.nspname AS schema_name
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE c.relkind = 'S' AND n.nspname = 'public';
+    """)
+    sequences = cursor.fetchall()
+    objects["sequences"] = []
+
+    for seq_name, owner, schema in sequences:
+        cursor.execute("""
+            SELECT table_name, column_name, column_default
+            FROM information_schema.columns
+            WHERE column_default LIKE %s AND table_schema = 'public';
+        """, (f"%{seq_name}%",))
+        usage = cursor.fetchall()
+
+        objects["sequences"].append({
+            "name": seq_name,
+            "owner": owner,
+            "used_in": [
+                {
+                    "table": row[0],
+                    "column": row[1],
+                    "default": row[2]
+                } for row in usage
+            ]
+        })
+
+    # Functions
+    cursor.execute("""
+        SELECT p.proname, pg_get_functiondef(p.oid)
+        FROM pg_proc p
+        JOIN pg_namespace n ON p.pronamespace = n.oid
+        WHERE n.nspname = 'public' AND p.prokind = 'f';
+    """)
+    objects["functions"] = [
+        {"name": row[0], "definition": row[1]}
+        for row in cursor.fetchall()
+    ]
+
+    # Procedures
+    cursor.execute("""
+        SELECT p.proname, pg_get_functiondef(p.oid)
+        FROM pg_proc p
+        JOIN pg_namespace n ON p.pronamespace = n.oid
+        WHERE n.nspname = 'public' AND p.prokind = 'p';
+    """)
+    objects["procedures"] = [
+        {"name": row[0], "definition": row[1]}
+        for row in cursor.fetchall()
+    ]
+
+    return objects

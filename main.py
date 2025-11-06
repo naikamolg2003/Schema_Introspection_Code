@@ -1,16 +1,14 @@
 import json
 from datetime import datetime
 from db_connect import create_connection
-from object_discovery import fetch_all_objects
+from object_discovery import fetch_all_user_objects
 
-# Connection + metadata config
 config = {
     "host": "localhost",
     "port": "5432",
     "database": "telecom",
     "user": "postgres",
     "password": "amol@1234",
-    # Optional metadata overrides
     "schema_version": None,
     "timestamp": None
 }
@@ -25,31 +23,28 @@ def generate_metadata(config):
     }
 
 def sanitize_filename(timestamp):
-    # Remove all non-alphanumeric characters except underscore
-    # Format: 20251106T192300_0530
-    dt = timestamp.replace(":", "").replace("+", "_").replace("-", "").replace(".", "")
-    return dt
+    base = timestamp.split(".")[0]  # Remove fractional seconds
+    return base.replace(":", "").replace("+", "_").replace("-", "")
 
 def main():
     conn = create_connection(config)
     if conn:
-        schema_data = fetch_all_objects(conn)
+        cursor = conn.cursor()
+        all_objects = fetch_all_user_objects(cursor)
         conn.close()
 
         metadata = generate_metadata(config)
-        schema_snapshot = {
+        snapshot = {
             "schema_version": metadata["schema_version"],
             "timestamp": metadata["timestamp"],
-            "objects": schema_data
+            "objects": all_objects
         }
 
-        # Construct filename with only one dot (for .json)
         safe_timestamp = sanitize_filename(metadata["timestamp"])
         filename = f"schema_snapshot_{metadata['schema_version']}_{safe_timestamp}.json"
 
-        # Write JSON
         with open(filename, "w") as f:
-            json.dump(schema_snapshot, f, indent=2, sort_keys=True)
+            json.dump(snapshot, f, indent=2, sort_keys=True)
 
         print(f"📁 Snapshot saved as: {filename}")
 
