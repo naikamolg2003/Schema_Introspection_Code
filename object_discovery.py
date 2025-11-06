@@ -8,30 +8,39 @@ def fetch_table_details(cursor):
     table_info = {}
 
     for table in tables:
-        cursor.execute(f"""
+        cursor.execute("""
             SELECT column_name, data_type, character_maximum_length
             FROM information_schema.columns
             WHERE table_name = %s AND table_schema = 'public';
         """, (table,))
-        columns = cursor.fetchall()
+        columns = [
+            {"name": col[0], "type": col[1], "width": col[2]}
+            for col in cursor.fetchall()
+        ]
 
-        cursor.execute(f"""
+        cursor.execute("""
             SELECT kcu.column_name, tc.constraint_type
             FROM information_schema.table_constraints tc
             JOIN information_schema.key_column_usage kcu
               ON tc.constraint_name = kcu.constraint_name
             WHERE tc.table_name = %s AND tc.table_schema = 'public';
         """, (table,))
-        keys = cursor.fetchall()
+        keys = [
+            {"column": row[0], "type": row[1]}
+            for row in cursor.fetchall()
+        ]
 
-        cursor.execute(f"""
+        cursor.execute("""
             SELECT indexname, indexdef
             FROM pg_indexes
             WHERE tablename = %s AND schemaname = 'public';
         """, (table,))
-        indexes = cursor.fetchall()
+        indexes = [
+            {"name": row[0], "definition": row[1]}
+            for row in cursor.fetchall()
+        ]
 
-        cursor.execute(f"""
+        cursor.execute("""
             SELECT tgname
             FROM pg_trigger
             WHERE tgrelid = %s::regclass;
@@ -69,7 +78,10 @@ def fetch_functions(cursor):
         FROM information_schema.routines
         WHERE routine_schema = 'public' AND routine_type = 'FUNCTION';
     """)
-    return cursor.fetchall()
+    return [
+        {"name": row[0], "return_type": row[1]}
+        for row in cursor.fetchall()
+    ]
 
 def fetch_all_objects(connection):
     cursor = connection.cursor()
