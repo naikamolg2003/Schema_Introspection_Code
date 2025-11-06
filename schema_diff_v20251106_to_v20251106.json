@@ -59,15 +59,15 @@
       "new_value": "customer_id",
       "old_value": "id"
     },
-    "root['tables']['customers']['columns'][0]": {
+    "root['tables']['customers']['columns'][1]": {
       "new_value": {
-        "name": "customer_id",
-        "type": "integer",
-        "width": null
+        "name": "full_name",
+        "type": "character varying",
+        "width": 100
       },
       "old_value": {
-        "name": "id",
-        "type": "bigint",
+        "name": "name",
+        "type": "text",
         "width": null
       }
     },
@@ -83,15 +83,15 @@
         "width": null
       }
     },
-    "root['tables']['customers']['columns'][1]": {
+    "root['tables']['customers']['columns'][0]": {
       "new_value": {
-        "name": "full_name",
-        "type": "character varying",
-        "width": 100
+        "name": "customer_id",
+        "type": "integer",
+        "width": null
       },
       "old_value": {
-        "name": "name",
-        "type": "text",
+        "name": "id",
+        "type": "bigint",
         "width": null
       }
     },
@@ -110,31 +110,31 @@
   },
   "iterable_item_added": {
     "root['functions'][0]": {
-      "definition": "CREATE OR REPLACE FUNCTION public.auto_calculate_line_amount()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\r\nBEGIN\r\n    NEW.line_amount := (NEW.quantity * NEW.unit_price) * (1 + NEW.tax_rate / 100) - NEW.discount;\r\n    RETURN NEW;\r\nEND;\r\n$function$",
+      "definition": "CREATE OR REPLACE FUNCTION public.auto_calculate_line_amount()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\r\nBEGIN\r\n    NEW.line_amount := (NEW.quantity * NEW.unit_price) * (1 + NEW.tax_rate / 100) - NEW.discount;\r\n    RETURN NEW;\r\nEND;\r\n$function$\n",
       "name": "auto_calculate_line_amount"
     },
     "root['functions'][1]": {
-      "definition": "CREATE OR REPLACE FUNCTION public.log_payment_status()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\r\nBEGIN\r\n    RAISE NOTICE 'Payment status changed for invoice %: %', NEW.invoice_id, NEW.status;\r\n    RETURN NEW;\r\nEND;\r\n$function$",
+      "definition": "CREATE OR REPLACE FUNCTION public.log_payment_status()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\r\nBEGIN\r\n    RAISE NOTICE 'Payment status changed for invoice %: %', NEW.invoice_id, NEW.status;\r\n    RETURN NEW;\r\nEND;\r\n$function$\n",
       "name": "log_payment_status"
     },
     "root['functions'][2]": {
-      "definition": "CREATE OR REPLACE FUNCTION public.is_high_value_payment(payment_id bigint)\n RETURNS boolean\n LANGUAGE plpgsql\nAS $function$\r\nDECLARE\r\n    amt NUMERIC;\r\nBEGIN\r\n    SELECT amount INTO amt FROM payments WHERE id = payment_id;\r\n    RETURN amt > 10000;\r\nEND;\r\n$function$",
+      "definition": "CREATE OR REPLACE FUNCTION public.is_high_value_payment(payment_id bigint)\n RETURNS boolean\n LANGUAGE plpgsql\nAS $function$\r\nDECLARE\r\n    amt NUMERIC;\r\nBEGIN\r\n    SELECT amount INTO amt FROM payments WHERE id = payment_id;\r\n    RETURN amt > 10000;\r\nEND;\r\n$function$\n",
       "name": "is_high_value_payment"
     },
     "root['functions'][4]": {
-      "definition": "CREATE OR REPLACE FUNCTION public.log_customer_change()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\r\nBEGIN\r\n    INSERT INTO customer_audit (customer_id, action)\r\n    VALUES (NEW.customer_id, TG_OP);\r\n    RETURN NEW;\r\nEND;\r\n$function$",
+      "definition": "CREATE OR REPLACE FUNCTION public.log_customer_change()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\r\nBEGIN\r\n    INSERT INTO customer_audit (customer_id, action)\r\n    VALUES (NEW.customer_id, TG_OP);\r\n    RETURN NEW;\r\nEND;\r\n$function$\n",
       "name": "log_customer_change"
     },
     "root['functions'][5]": {
-      "definition": "CREATE OR REPLACE FUNCTION public.is_valid_email(email text)\n RETURNS boolean\n LANGUAGE plpgsql\nAS $function$\r\nBEGIN\r\n    RETURN email ~* '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$';\r\nEND;\r\n$function$",
+      "definition": "CREATE OR REPLACE FUNCTION public.is_valid_email(email text)\n RETURNS boolean\n LANGUAGE plpgsql\nAS $function$\r\nBEGIN\r\n    RETURN email ~* '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$';\r\nEND;\r\n$function$\n",
       "name": "is_valid_email"
     },
     "root['procedures'][0]": {
-      "definition": "CREATE OR REPLACE PROCEDURE public.apply_bulk_discount(IN min_quantity numeric, IN discount_rate numeric)\n LANGUAGE plpgsql\nAS $procedure$\r\nBEGIN\r\n    UPDATE invoice_lines\r\n    SET discount = (quantity * unit_price) * discount_rate / 100\r\n    WHERE quantity >= min_quantity;\r\nEND;\r\n$procedure$",
+      "definition": "CREATE OR REPLACE PROCEDURE public.apply_bulk_discount(IN min_quantity numeric, IN discount_rate numeric)\n LANGUAGE plpgsql\nAS $procedure$\r\nBEGIN\r\n    UPDATE invoice_lines\r\n    SET discount = (quantity * unit_price) * discount_rate / 100\r\n    WHERE quantity >= min_quantity;\r\nEND;\r\n$procedure$\n",
       "name": "apply_bulk_discount"
     },
     "root['procedures'][1]": {
-      "definition": "CREATE OR REPLACE PROCEDURE public.insert_bulk_customers(IN data json)\n LANGUAGE plpgsql\nAS $procedure$\r\nDECLARE\r\n    item JSON;\r\nBEGIN\r\n    FOR item IN SELECT * FROM json_array_elements(data)\r\n    LOOP\r\n        INSERT INTO customers (full_name, email, phone_number)\r\n        VALUES (\r\n            item->>'full_name',\r\n            item->>'email',\r\n            item->>'phone_number'\r\n        );\r\n    END LOOP;\r\nEND;\r\n$procedure$",
+      "definition": "CREATE OR REPLACE PROCEDURE public.insert_bulk_customers(IN data json)\n LANGUAGE plpgsql\nAS $procedure$\r\nDECLARE\r\n    item JSON;\r\nBEGIN\r\n    FOR item IN SELECT * FROM json_array_elements(data)\r\n    LOOP\r\n        INSERT INTO customers (full_name, email, phone_number)\r\n        VALUES (\r\n            item->>'full_name',\r\n            item->>'email',\r\n            item->>'phone_number'\r\n        );\r\n    END LOOP;\r\nEND;\r\n$procedure$\n",
       "name": "insert_bulk_customers"
     },
     "root['sequences'][1]": {
