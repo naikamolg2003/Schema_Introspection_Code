@@ -1,0 +1,1 @@
+CREATE SEQUENCE billing.invoice_seq START 1000;
