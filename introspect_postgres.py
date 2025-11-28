@@ -2,6 +2,8 @@ from sqlalchemy import create_engine, text
 from pathlib import Path
 import pandas as pd
 import json
+import re
+import datetime
 
 # 🔧 Connection config
 DB_USER = "postgres"
@@ -10,9 +12,64 @@ DB_HOST = "localhost"
 DB_PORT = "5432"
 DB_NAME = "telecom"
 
-# 📁 Output directory
-output_dir = Path("schema_snapshot_02")
-output_dir.mkdir(exist_ok=True)
+# 📁 Output directory: automatically choose the next schema_snapshot_NN folder
+def next_snapshot_dir(prefix: str = "schema_snapshot_") -> Path:
+    """Find the next snapshot directory name using the new pattern
+
+    New folder nomenclature: schema_snapshot_ddmmyyyy_n
+      - ddmmyyyy = today's date (DDMMYYYY)
+      - _n = global running number (no fixed padding)
+
+    The function scans the current directory for both legacy folders
+    (schema_snapshot_01, schema_snapshot_02, ...) and the new pattern
+    (schema_snapshot_29112025_1, schema_snapshot_29112025_2, ...),
+    extracts the running number, finds the maximum, increments by one,
+    creates the new directory and returns the Path.
+
+    If no matching folders are present, starts with running number 1.
+    """
+    cwd = Path(".")
+
+    # legacy: schema_snapshot_01, schema_snapshot_02, etc. (digits only)
+    pattern_legacy = re.compile(rf"^{re.escape(prefix)}(\d+)$")
+    # new: schema_snapshot_ddmmyyyy_n where ddmmyyyy is 8 digits and n is running counter
+    pattern_new = re.compile(rf"^{re.escape(prefix)}(\d{{8}})_(\d+)$")
+
+    max_running = 0
+    for child in cwd.iterdir():
+        if not child.is_dir():
+            continue
+        name = child.name
+        m_legacy = pattern_legacy.match(name)
+        if m_legacy:
+            try:
+                n = int(m_legacy.group(1))
+            except ValueError:
+                continue
+            if n > max_running:
+                max_running = n
+            continue
+
+        m_new = pattern_new.match(name)
+        if m_new:
+            try:
+                n = int(m_new.group(2))
+            except ValueError:
+                continue
+            if n > max_running:
+                max_running = n
+
+    next_n = max_running + 1
+    today = datetime.date.today().strftime("%d%m%Y")
+    dir_name = f"{prefix}{today}_{next_n}"
+    path = Path(dir_name)
+    path.mkdir(exist_ok=True)
+    print(f"📁 Using output directory: {path}")
+    return path
+
+
+# set output_dir to the next available snapshot folder
+output_dir = next_snapshot_dir()
 
 # 🔌 Create engine
 engine = create_engine(f"postgresql+psycopg2://{DB_USER}:{DB_PASSWORD}@{DB_HOST}:{DB_PORT}/{DB_NAME}")

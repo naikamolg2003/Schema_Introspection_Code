@@ -1,4 +1,6 @@
 import json
+import re
+import datetime
 from pathlib import Path
 
 def load_json(path):
@@ -127,5 +129,81 @@ def compare_snapshots(base_dir, mod_dir):
         else:
             print(f"\n📁 {filename} — ✅ No changes detected.")
 
-# 🔧 Example usage
-compare_snapshots("schema_snapshot_01", "schema_snapshot_02")
+def find_previous_and_latest_snapshot(prefix: str = "schema_snapshot_"):
+    """Find the highest snapshot running-number and return a tuple of
+    (previous_snapshot_dir_name, latest_snapshot_dir_name).
+
+    This function only supports the new folder naming convention:
+      schema_snapshot_ddmmyyyy_n
+    where ddmmyyyy is an 8-digit date and n is the running counter.
+
+    The comparison key is the trailing running-number `n`. If multiple
+    folders exist for the same `n` (different dates), the folder with the
+    newest date is preferred.
+
+    Returns None if there aren't at least two sequential snapshot
+    directories to compare.
+    """
+    cwd = Path(".")
+
+    pattern_new = re.compile(rf"^{re.escape(prefix)}(\d{{8}})_(\d+)$")
+
+    # Map running-number (int) -> (date_obj, directory name)
+    mapping = {}
+
+    for child in cwd.iterdir():
+        if not child.is_dir():
+            continue
+        name = child.name
+        m_new = pattern_new.match(name)
+        if not m_new:
+            continue
+
+        date_str = m_new.group(1)
+        try:
+            date_obj = datetime.datetime.strptime(date_str, "%d%m%Y").date()
+        except Exception:
+            # skip directories with invalid date portion
+            continue
+
+        try:
+            n = int(m_new.group(2))
+        except ValueError:
+            continue
+
+        existing = mapping.get(n)
+        # prefer the folder with the newest date for the same running number
+        if existing is None or date_obj > existing[0]:
+            mapping[n] = (date_obj, name)
+
+    if not mapping:
+        return None
+
+    max_n = max(mapping.keys())
+    prev_n = max_n - 1
+    if prev_n < 1:
+        return None
+
+    if prev_n not in mapping or max_n not in mapping:
+        # Need both sequential snapshot directories present
+        return None
+
+    prev_dir = mapping[prev_n][1]
+    curr_dir = mapping[max_n][1]
+
+    # Final defensive check that directories exist
+    if not Path(prev_dir).is_dir() or not Path(curr_dir).is_dir():
+        return None
+
+    return prev_dir, curr_dir
+
+
+if __name__ == "__main__":
+    pair = find_previous_and_latest_snapshot()
+    if pair is None:
+        print("No suitable `schema_snapshot_ddmmyyyy_n` folders found.\n"
+              "Need at least two (for example: schema_snapshot_29112025_1 and schema_snapshot_29112025_2).")
+    else:
+        prev_dir, curr_dir = pair
+        print(f"Comparing snapshots: '{prev_dir}' -> '{curr_dir}'")
+        compare_snapshots(prev_dir, curr_dir)
