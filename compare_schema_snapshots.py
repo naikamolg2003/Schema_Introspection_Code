@@ -198,6 +198,47 @@ def find_previous_and_latest_snapshot(prefix: str = "schema_snapshot_"):
     return prev_dir, curr_dir
 
 
+def build_compare_result(prev_dir, curr_dir):
+    """Build a structured dict representing the comparison between two
+    snapshot directories. The structure is suitable for writing to JSON.
+    """
+    prev = Path(prev_dir)
+    curr = Path(curr_dir)
+
+    common_files = set(f.name for f in prev.glob("*.json")) & set(f.name for f in curr.glob("*.json"))
+
+    result = {
+        # Use local/system time with timezone offset so generated_at matches system clock
+        "generated_at": datetime.datetime.now().astimezone().replace(microsecond=0).isoformat(),
+        "prev_snapshot": prev_dir,
+        "curr_snapshot": curr_dir,
+        "summary": {},
+        "files": {}
+    }
+
+    counts = {}
+    total = 0
+
+    for filename in sorted(common_files):
+        base_path = prev / filename
+        mod_path = curr / filename
+        base_data = load_json(base_path)
+        mod_data = load_json(mod_path)
+
+        changes = compare_dicts(base_data, mod_data, filename)
+        # store the raw change objects per file (without modification)
+        result["files"][filename] = changes
+
+        for ch in changes:
+            total += 1
+            key = ch.get("change", "unknown")
+            counts[key] = counts.get(key, 0) + 1
+
+    result["summary"] = {"total_changes": total, **counts}
+
+    return result
+
+
 if __name__ == "__main__":
     pair = find_previous_and_latest_snapshot()
     if pair is None:
@@ -206,4 +247,25 @@ if __name__ == "__main__":
     else:
         prev_dir, curr_dir = pair
         print(f"Comparing snapshots: '{prev_dir}' -> '{curr_dir}'")
+        # Print human-readable comparison to stdout
         compare_snapshots(prev_dir, curr_dir)
+
+        # Build structured result and write JSON file
+        result = build_compare_result(prev_dir, curr_dir)
+
+        # extract trailing running numbers for filename (expects new-format)
+        m_prev = re.search(r"_(\d+)$", prev_dir)
+        m_curr = re.search(r"_(\d+)$", curr_dir)
+        if m_prev and m_curr:
+            out_name = f"schema_compare_{m_prev.group(1)}_{m_curr.group(1)}.json"
+        else:
+            # fallback to safe filename
+            safe_prev = prev_dir.replace('/', '_').replace('\\', '_')
+            safe_curr = curr_dir.replace('/', '_').replace('\\', '_')
+            out_name = f"schema_compare_{safe_prev}_{safe_curr}.json"
+
+        out_path = Path(out_name)
+        with open(out_path, 'w', encoding='utf-8') as fh:
+            json.dump(result, fh, indent=2, ensure_ascii=False)
+
+        print(f"\nWrote comparison JSON to: {out_path}")

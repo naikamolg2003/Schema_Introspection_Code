@@ -72,77 +72,93 @@ config = {
 
 ---
 
-### 📸 Snapshot Generation
+### 📸 Snapshot generation
 
 Run the schema capture:
 
-```bash
+```powershell
+# Windows PowerShell (from workspace root)
+.venv\Scripts\Activate.ps1      # activate virtual env
 python main.py
 ```
 
-This creates a file like:
+This project now creates snapshot folders using the new naming convention:
 
 ```
-schema_snapshot_v20251106_20251106T193200_0530.json
+schema_snapshot_ddmmyyyy_n
 ```
+
+Where:
+- `ddmmyyyy` is the date when the snapshot was taken (e.g. `29112025` for 29 Nov 2025)
+- `n` is a global running counter (1, 2, 3, ...)
+
+Examples:
+- `schema_snapshot_29112025_1`
+- `schema_snapshot_29112025_2`
+
+The running counter continues globally across days (so counters are not reset each day).
 
 ---
 
-### 🔍 Schema Comparison
+### 🔍 Schema comparison
 
-Compare two snapshots:
+Run the comparison tool from the workspace root. The script automatically detects the two most-recent snapshots and compares them (it looks for the highest running-number `n` and compares `n-1` → `n`):
 
-```bash
-python compare_snapshots.py
+```powershell
+python compare_schema_snapshots.py
 ```
 
-Edit `compare_snapshots.py` to specify:
+Behavior:
+- The script only supports the `schema_snapshot_ddmmyyyy_n` folder format.
+- It finds the snapshot pair `(prev, curr)` by taking the maximum `n` present and using `(n-1, n)`.
+- If no suitable pair exists it prints a helpful message:
 
-```python
-OLD_FILE = "schema_snapshot_v20251106_20251106T193200_0530.json"
-NEW_FILE = "schema_snapshot_v20251107_20251107T101500_0530.json"
+```
+No suitable `schema_snapshot_ddmmyyyy_n` folders found.
+Need at least two (for example: schema_snapshot_29112025_1 and schema_snapshot_29112025_2).
 ```
 
-**Outputs:**
+Outputs:
 
-- `schema_diff_v20251106_to_v20251107.json`  
-- `schema_diff_v20251106_to_v20251107.html`
+- Human-readable stdout summary (printed to the console).
+- A machine-readable JSON file with the comparison result. Filename format:
+
+```
+schema_compare_{prev_n}_{curr_n}.json
+```
+
+Example: comparing `schema_snapshot_29112025_1` → `schema_snapshot_29112025_2` produces `schema_compare_1_2.json`.
 
 ---
 
-### 📂 Output Format
+### 📂 Output format
 
-#### Snapshot (`.json`)
-
-```json
-{
-  "schema_version": "v20251106",
-  "timestamp": "2025-11-06T19:32:00+05:30",
-  "objects": {
-    "tables": { ... },
-    "views": [ ... ],
-    "sequences": [ ... ],
-    "functions": [ ... ],
-    "procedures": [ ... ]
-  }
-}
-```
-
-#### Diff (`.json`)
+The comparison produces a single JSON file (and prints a readable summary). The JSON is structured, human- and machine-friendly. Example structure produced by `compare_schema_snapshots.py`:
 
 ```json
 {
-  "dictionary_item_added": {
-    "root['tables']['new_table']": { ... }
+  "generated_at": "2025-11-29T13:45:00+05:30",
+  "prev_snapshot": "schema_snapshot_29112025_1",
+  "curr_snapshot": "schema_snapshot_29112025_2",
+  "summary": {
+    "total_changes": 9,
+    "added": 2,
+    "column_added": 1,
+    "modified": 6
   },
-  "values_changed": {
-    "root['functions']['calculate_tax']['definition']": {
-      "old_value": "...",
-      "new_value": "..."
-    }
+  "files": {
+    "columns.json": [ { "change": "added", "object": "billing.invoice_archive" }, ... ],
+    "functions.json": [ { "change": "modified", "object": "billing.generate_invoice", "before": null, "after": { ... } } ],
+    "roles.json": [],
+    ...
   }
 }
 ```
+
+Notes:
+- `generated_at` uses the system/local timestamp (ISO-8601 with timezone) so it matches your machine clock.
+- The `files` object maps each JSON source filename to an array of change objects. Change objects follow the pattern: `{ "file": "...", "object": "...", "change": "added|removed|modified|column_added|column_removed|column_modified", "before": ..., "after": ... }`.
+- The produced filename follows: `schema_compare_{prev_n}_{curr_n}.json` (e.g. `schema_compare_1_2.json`).
 
 #### Diff (`.html`)
 
