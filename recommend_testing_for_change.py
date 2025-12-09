@@ -1,16 +1,54 @@
 import json
+import re
+import datetime
 from pathlib import Path
+import sys
 
 def load_json(path):
     with open(path, "r", encoding="utf-8") as f:
         return json.load(f)
 
+def find_previous_and_latest_snapshot(prefix: str = "schema_snapshot_"):
+    cwd = Path(".")
+    pattern_new = re.compile(rf"^{re.escape(prefix)}(\d{{8}})_(\d+)$")
+    mapping = {}
+    for child in cwd.iterdir():
+        if not child.is_dir():
+            continue
+        name = child.name
+        m_new = pattern_new.match(name)
+        if not m_new:
+            continue
+        date_str = m_new.group(1)
+        try:
+            date_obj = datetime.datetime.strptime(date_str, "%d%m%Y").date()
+        except Exception:
+            continue
+        try:
+            n = int(m_new.group(2))
+        except ValueError:
+            continue
+        existing = mapping.get(n)
+        if existing is None or date_obj > existing[0]:
+            mapping[n] = (date_obj, name)
+    if not mapping:
+        return None
+    max_n = max(mapping.keys())
+    prev_n = max_n - 1
+    if prev_n < 1:
+        return None
+    if prev_n not in mapping or max_n not in mapping:
+        return None
+    prev_dir = mapping[prev_n][1]
+    curr_dir = mapping[max_n][1]
+    if not Path(prev_dir).is_dir() or not Path(curr_dir).is_dir():
+        return None
+    return prev_dir, curr_dir
+
 def compare_dicts(base, modified, file_label):
     changes = []
-
     base_keys = set(base.keys())
     mod_keys = set(modified.keys())
-
     added_keys = mod_keys - base_keys
     removed_keys = base_keys - mod_keys
     common_keys = base_keys & mod_keys
@@ -49,10 +87,8 @@ def compare_dicts(base, modified, file_label):
                         "after": m_val
                     })
         elif isinstance(base_obj, list) and isinstance(mod_obj, list):
-            # For column lists, compare by column_name
-            base_map = {col["column_name"]: col for col in base_obj}
-            mod_map = {col["column_name"]: col for col in mod_obj}
-
+            base_map = {col["column_name"]: col for col in base_obj if "column_name" in col}
+            mod_map = {col["column_name"]: col for col in mod_obj if "column_name" in col}
             added_cols = mod_map.keys() - base_map.keys()
             removed_cols = base_map.keys() - mod_map.keys()
             common_cols = base_map.keys() & mod_map.keys()
@@ -86,56 +122,11 @@ def compare_dicts(base, modified, file_label):
                             "before": b_val,
                             "after": m_val
                         })
-
     return changes
 
-def compare_snapshots(base_dir, mod_dir):
-    base_dir = Path(base_dir)
-    mod_dir = Path(mod_dir)
-
-    common_files = set(f.name for f in base_dir.glob("*.json")) & set(f.name for f in mod_dir.glob("*.json"))
-
-    for filename in sorted(common_files):
-        base_path = base_dir / filename
-        mod_path = mod_dir / filename
-
-        base_data = load_json(base_path)
-        mod_data = load_json(mod_path)
-
-        changes = compare_dicts(base_data, mod_data, filename)
-
-        if changes:
-            print(f"\n📁 {filename} — 🔍 Differences found:")
-            for change in changes:
-                obj = change["object"]
-                if change["change"] == "added":
-                    print(f"  ➕ Added: {obj}")
-                elif change["change"] == "removed":
-                    print(f"  ➖ Removed: {obj}")
-                elif change["change"] == "modified":
-                    print(f"  🔧 Modified: {obj}.{change['field']}")
-                    print(f"     Before: {change['before']}")
-                    print(f"     After : {change['after']}")
-                elif change["change"] == "column_added":
-                    print(f"  ➕ Column added: {obj}")
-                elif change["change"] == "column_removed":
-                    print(f"  ➖ Column removed: {obj}")
-                elif change["change"] == "column_modified":
-                    print(f"  🔧 Column modified: {obj}.{change['field']}")
-                    print(f"     Before: {change['before']}")
-                    print(f"     After : {change['after']}")
-
-                # 🧠 AI-generated testing recommendation
-                print()
-                print("     " + suggest_testing(change))   
-                print()
-                print()
-        else:
-            print(f"\n📁 {filename} — ✅ No changes detected.")
-
 def suggest_testing(change):
-    obj = change["object"]
-    change_type = change["change"]
+    obj = change.get("object", "")
+    change_type = change.get("change", "")
     field = change.get("field", "")
     before = change.get("before")
     after = change.get("after")
@@ -203,6 +194,62 @@ def suggest_testing(change):
     else:
         return f"🧪 Review `{obj}`: Unclassified change type `{change_type}` — manual inspection recommended."
 
+def recommend_tests_for_snapshots(prev_dir, curr_dir, prev_n, curr_n):
+    prev_path = Path(prev_dir)
+    curr_path = Path(curr_dir)
+    common_files = set(f.name for f in prev_path.glob("*.json")) & set(f.name for f in curr_path.glob("*.json"))
+    recommendations = {}
+    artifact_files = []
 
-# 🔧 Example usage
-compare_snapshots("schema_snapshot_01", "schema_snapshot_02")
+    print(f"\nComparing folders: '{prev_dir}' -> '{curr_dir}'")
+    print(f"Artifacts compared: {', '.join(sorted(common_files))}\n")
+
+    for file_name in sorted(common_files):
+        artifact_files.append(file_name)
+        base_data = load_json(prev_path / file_name)
+        mod_data = load_json(curr_path / file_name)
+        changes = compare_dicts(base_data, mod_data, file_name)
+        recommendations[file_name] = []
+        for change in changes:
+            rec = suggest_testing(change)
+            recommendations[file_name].append({
+                "change": change,
+                "recommendation": rec
+            })
+            print(f"File: {file_name}")
+            print(f"Change: {change}")
+            print(f"Recommendation: {rec}")
+            print("-" * 60)
+
+    output_json = {
+        "reference": {
+            "prev_snapshot": prev_dir,
+            "curr_snapshot": curr_dir,
+            "artifacts_compared": artifact_files,
+            "source_compare_json": None
+        },
+        "recommendations": recommendations
+    }
+
+    out_name = f"test_recommendations_schema_compare_{prev_n}_{curr_n}.json"
+    out_path = Path(out_name)
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump(output_json, f, indent=2, ensure_ascii=False)
+    print(f"\nWrote testing recommendations to: {out_path}")
+
+if __name__ == "__main__":
+    pair = find_previous_and_latest_snapshot()
+    if pair is None:
+        print("No suitable `schema_snapshot_ddmmyyyy_n` folders found.\n"
+              "Need at least two (for example: schema_snapshot_29112025_1 and schema_snapshot_29112025_2).")
+        sys.exit(1)
+    prev_dir, curr_dir = pair
+    m_prev = re.search(r"_(\d+)$", prev_dir)
+    m_curr = re.search(r"_(\d+)$", curr_dir)
+    if m_prev and m_curr:
+        prev_n = m_prev.group(1)
+        curr_n = m_curr.group(1)
+    else:
+        print("Could not extract running numbers from folder names.")
+        sys.exit(1)
+    recommend_tests_for_snapshots(prev_dir, curr_dir, prev_n, curr_n)
