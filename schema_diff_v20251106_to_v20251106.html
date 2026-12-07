@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>Schema Diff Report</title>
+  <style>
+    body { font-family: monospace; background: #f9f9f9; padding: 20px; }
+    .added { background-color: #e6ffed; color: #22863a; }
+    .removed { background-color: #ffeef0; color: #b31d28; }
+    .changed { background-color: #fff5b1; color: #735c0f; }
+    pre { padding: 10px; border-radius: 5px; }
+  </style>
+</head>
+<body>
+  <h1>📊 Schema Diff Report</h1>
+  <p><strong>Old:</strong> schema_snapshot_v20251106_20251106T193844.json</p>
+  <p><strong>New:</strong> schema_snapshot_v20251106_20251106T201044.json</p>
+  <p><strong>JSON diff:</strong> schema_diff_v20251106_to_v20251106.json</p>
+<h2>dictionary_item_added</h2><pre><div class='changed'>~ root['tables']['customer_audit']
+- 
++ </div>
+</pre><h2>values_changed</h2><pre><div class='changed'>~ root['sequences'][0]['name']
+- customers_id_seq
++ customer_id_seq</div>
+<div class='changed'>~ root['sequences'][0]['used_in'][0]['column']
+- id
++ customer_id</div>
+<div class='changed'>~ root['sequences'][0]['used_in'][0]['default']
+- nextval('customers_id_seq'::regclass)
++ nextval('customer_id_seq'::regclass)</div>
+<div class='changed'>~ root['tables']['customers']['indexes'][0]['definition']
+- CREATE UNIQUE INDEX customers_pkey ON public.customers USING btree (id)
++ CREATE UNIQUE INDEX customers_pkey ON public.customers USING btree (customer_id)</div>
+<div class='changed'>~ root['tables']['customers']['keys'][0]['column']
+- id
++ customer_id</div>
+<div class='changed'>~ root['tables']['customers']['columns'][1]
+- {'name': 'name', 'type': 'text', 'width': None}
++ {'name': 'full_name', 'type': 'character varying', 'width': 100}</div>
+<div class='changed'>~ root['tables']['customers']['columns'][3]
+- {'name': 'billing_address', 'type': 'text', 'width': None}
++ {'name': 'phone_number', 'type': 'character varying', 'width': 15}</div>
+<div class='changed'>~ root['tables']['customers']['columns'][0]
+- {'name': 'id', 'type': 'bigint', 'width': None}
++ {'name': 'customer_id', 'type': 'integer', 'width': None}</div>
+<div class='changed'>~ root['tables']['customers']['columns'][4]
+- {'name': 'created_at', 'type': 'timestamp with time zone', 'width': None}
++ {'name': 'signup_date', 'type': 'timestamp without time zone', 'width': None}</div>
+</pre><h2>iterable_item_added</h2><pre><div class='changed'>~ root['functions'][0]
+- 
++ </div>
+<div class='changed'>~ root['functions'][1]
+- 
++ </div>
+<div class='changed'>~ root['functions'][2]
+- 
++ </div>
+<div class='changed'>~ root['functions'][4]
+- 
++ </div>
+<div class='changed'>~ root['functions'][5]
+- 
++ </div>
+<div class='changed'>~ root['procedures'][0]
+- 
++ </div>
+<div class='changed'>~ root['procedures'][1]
+- 
++ </div>
+<div class='changed'>~ root['sequences'][1]
+- 
++ </div>
+<div class='changed'>~ root['tables']['customers']['columns'][5]
+- 
++ </div>
+<div class='changed'>~ root['tables']['customers']['columns'][6]
+- 
++ </div>
+<div class='changed'>~ root['tables']['customers']['triggers'][0]
+- 
++ </div>
+<div class='changed'>~ root['tables']['invoice_lines']['columns'][8]
+- 
++ </div>
+<div class='changed'>~ root['tables']['invoice_lines']['columns'][9]
+- 
++ </div>
+<div class='changed'>~ root['tables']['invoice_lines']['triggers'][0]
+- 
++ </div>
+<div class='changed'>~ root['tables']['payments']['columns'][5]
+- 
++ </div>
+<div class='changed'>~ root['tables']['payments']['columns'][6]
+- 
++ </div>
+<div class='changed'>~ root['tables']['payments']['triggers'][0]
+- 
++ </div>
+</pre><h2>iterable_item_removed</h2><pre><div class='changed'>~ root['tables']['invoices']['keys'][1]
+- 
++ </div>
+<div class='changed'>~ root['tables']['phone_numbers']['keys'][2]
+- 
++ </div>
+<div class='changed'>~ root['tables']['subscriptions']['keys'][1]
+- 
++ </div>
+</pre></body></html>

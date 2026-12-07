@@ -1,0 +1,748 @@
+{
+  "objects": {
+    "functions": [
+      {
+        "definition": "CREATE OR REPLACE FUNCTION public.auto_calculate_line_amount()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\r\nBEGIN\r\n    NEW.line_amount := (NEW.quantity * NEW.unit_price) * (1 + NEW.tax_rate / 100) - NEW.discount;\r\n    RETURN NEW;\r\nEND;\r\n$function$\n",
+        "name": "auto_calculate_line_amount"
+      },
+      {
+        "definition": "CREATE OR REPLACE FUNCTION public.log_payment_status()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\r\nBEGIN\r\n    RAISE NOTICE 'Payment status changed for invoice %: %', NEW.invoice_id, NEW.status;\r\n    RETURN NEW;\r\nEND;\r\n$function$\n",
+        "name": "log_payment_status"
+      },
+      {
+        "definition": "CREATE OR REPLACE FUNCTION public.is_high_value_payment(payment_id bigint)\n RETURNS boolean\n LANGUAGE plpgsql\nAS $function$\r\nDECLARE\r\n    amt NUMERIC;\r\nBEGIN\r\n    SELECT amount INTO amt FROM payments WHERE id = payment_id;\r\n    RETURN amt > 10000;\r\nEND;\r\n$function$\n",
+        "name": "is_high_value_payment"
+      },
+      {
+        "definition": "CREATE OR REPLACE FUNCTION public.calculate_charge(subscription_id_input bigint, utype text, duration_seconds integer, quantity numeric)\n RETURNS TABLE(unit_price numeric, charged_amount numeric)\n LANGUAGE plpgsql\nAS $function$\r\nDECLARE\r\n    plan_row postpaid_plans%ROWTYPE;\r\n    minutes NUMERIC;\r\nBEGIN\r\n    SELECT p.* INTO plan_row\r\n    FROM subscriptions s\r\n    JOIN postpaid_plans p ON p.id = s.plan_id\r\n    WHERE s.id = subscription_id_input\r\n    LIMIT 1;\r\n\r\n    IF plan_row.id IS NULL THEN\r\n        RAISE EXCEPTION 'No plan found for subscription %', subscription_id_input;\r\n    END IF;\r\n\r\n    IF utype = 'voice' THEN\r\n        -- charge by minute (pro-rate by seconds)\r\n        minutes := GREATEST(1, ceil(duration_seconds::numeric / 60.0));\r\n        unit_price := plan_row.call_per_minute; -- per minute\r\n        charged_amount := round(unit_price * minutes, 2);\r\n    ELSIF utype = 'sms' THEN\r\n        unit_price := plan_row.sms_per_unit; -- per SMS\r\n        charged_amount := round(unit_price * COALESCE(quantity,1), 2);\r\n    ELSIF utype = 'data' THEN\r\n        -- quantity assumed in MB\r\n        unit_price := plan_row.data_per_mb; -- per MB\r\n        charged_amount := round(unit_price * COALESCE(quantity,0), 2);\r\n    ELSE\r\n        RAISE EXCEPTION 'Unknown usage type: %', utype;\r\n    END IF;\r\n\r\n    RETURN NEXT;\r\nEND;\r\n$function$\n",
+        "name": "calculate_charge"
+      },
+      {
+        "definition": "CREATE OR REPLACE FUNCTION public.log_customer_change()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\r\nBEGIN\r\n    INSERT INTO customer_audit (customer_id, action)\r\n    VALUES (NEW.customer_id, TG_OP);\r\n    RETURN NEW;\r\nEND;\r\n$function$\n",
+        "name": "log_customer_change"
+      },
+      {
+        "definition": "CREATE OR REPLACE FUNCTION public.is_valid_email(email text)\n RETURNS boolean\n LANGUAGE plpgsql\nAS $function$\r\nBEGIN\r\n    RETURN email ~* '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$';\r\nEND;\r\n$function$\n",
+        "name": "is_valid_email"
+      },
+      {
+        "definition": "CREATE OR REPLACE FUNCTION public.generate_invoice_for_customer(cust_id bigint, period_start date, period_end date)\n RETURNS bigint\n LANGUAGE plpgsql\nAS $function$\r\nDECLARE\r\n    inv_id BIGINT;\r\n    rec RECORD;\r\n    up NUMERIC;\r\n    ch NUMERIC;\r\n    tax_rate NUMERIC := (SELECT rate FROM tax_rates WHERE name = 'VAT' LIMIT 1);\r\n    subtotal NUMERIC := 0;\r\nBEGIN\r\n    -- create invoice header (totals updated later)\r\n    INSERT INTO invoices(customer_id, period_start, period_end)\r\n    VALUES (cust_id, period_start, period_end)\r\n    RETURNING id INTO inv_id;\r\n\r\n    FOR rec IN\r\n        SELECT ur.*\r\n        FROM usage_records ur\r\n        JOIN subscriptions s ON s.id = ur.subscription_id\r\n        WHERE s.customer_id = cust_id\r\n          AND ur.billed = false\r\n          AND ur.usage_ts >= period_start::timestamptz\r\n          AND ur.usage_ts < (period_end::timestamptz + interval '1 day')\r\n        ORDER BY ur.usage_ts\r\n    LOOP\r\n        -- compute price\r\n        SELECT unit_price, charged_amount INTO up, ch\r\n          FROM calculate_charge(rec.subscription_id, rec.usage_type, rec.duration_seconds, rec.quantity);\r\n\r\n        -- insert invoice line\r\n        INSERT INTO invoice_lines(invoice_id, subscription_id, usage_record_id, description, quantity, unit_price, line_amount)\r\n        VALUES (inv_id, rec.subscription_id, rec.id, concat(rec.usage_type, ' @ ', rec.usage_ts), COALESCE(rec.quantity, rec.duration_seconds), up, ch);\r\n\r\n        -- update usage record with computed amounts and mark billed\r\n        UPDATE usage_records SET unit_price = up, charged_amount = ch, billed = true WHERE id = rec.id;\r\n\r\n        subtotal := subtotal + ch;\r\n    END LOOP;\r\n\r\n    -- add monthly rentals for active subscriptions in period (one line per subscription)\r\n    FOR rec IN\r\n        SELECT s.* FROM subscriptions s WHERE s.customer_id = cust_id AND s.active = true AND (s.end_date IS NULL OR s.end_date >= period_start) AND s.start_date <= period_end\r\n    LOOP\r\n        -- fetch plan rental\r\n        SELECT monthly_rental INTO ch FROM postpaid_plans WHERE id = rec.plan_id LIMIT 1;\r\n        IF ch IS NULL THEN\r\n            ch := 0;\r\n        END IF;\r\n        IF ch > 0 THEN\r\n            INSERT INTO invoice_lines(invoice_id, subscription_id, description, quantity, unit_price, line_amount)\r\n            VALUES (inv_id, rec.id, 'Monthly rental for subscription ' || rec.id, 1, ch, ch);\r\n            subtotal := subtotal + ch;\r\n        END IF;\r\n    END LOOP;\r\n\r\n    -- compute tax and totals\r\n    IF tax_rate IS NULL THEN\r\n        tax_rate := 0;\r\n    END IF;\r\n    UPDATE invoices SET total_before_tax = round(subtotal::numeric,2), tax_amount = round(subtotal * tax_rate,2), total_amount = round(subtotal * (1 + tax_rate),2) WHERE id = inv_id;\r\n\r\n    RETURN inv_id;\r\nEND;\r\n$function$\n",
+        "name": "generate_invoice_for_customer"
+      },
+      {
+        "definition": "CREATE OR REPLACE FUNCTION public.simulate_usage(subscription_id_input bigint, start_ts timestamp with time zone, entries integer)\n RETURNS void\n LANGUAGE plpgsql\nAS $function$\r\nDECLARE\r\n    i INT := 0;\r\n    utype TEXT;\r\n    dur INT;\r\n    qty NUMERIC;\r\nBEGIN\r\n    IF entries <= 0 THEN\r\n        RETURN;\r\n    END IF;\r\n    FOR i IN 1..entries LOOP\r\n        PERFORM pg_sleep(0); -- no-op, helps planner\r\n        -- pick usage type randomly\r\n        utype := (ARRAY['voice','sms','data'])[ceil(random()*3)::int];\r\n        IF utype = 'voice' THEN\r\n            dur := (floor(random()*600)+10)::int; -- 10..609 seconds\r\n            qty := NULL;\r\n        ELSIF utype = 'sms' THEN\r\n            dur := 0;\r\n            qty := 1;\r\n        ELSE\r\n            dur := 0;\r\n            qty := round( (random()*50 + 0.5)::numeric, 3); -- 0.5..50.5 MB\r\n        END IF;\r\n\r\n        INSERT INTO usage_records(subscription_id, usage_type, usage_ts, duration_seconds, quantity)\r\n        VALUES (subscription_id_input, utype, start_ts + ((i-1) * interval '10 minutes') + (random() * interval '5 minutes'), dur, qty);\r\n    END LOOP;\r\nEND;\r\n$function$\n",
+        "name": "simulate_usage"
+      }
+    ],
+    "procedures": [
+      {
+        "definition": "CREATE OR REPLACE PROCEDURE public.apply_bulk_discount(IN min_quantity numeric, IN discount_rate numeric)\n LANGUAGE plpgsql\nAS $procedure$\r\nBEGIN\r\n    UPDATE invoice_lines\r\n    SET discount = (quantity * unit_price) * discount_rate / 100\r\n    WHERE quantity >= min_quantity;\r\nEND;\r\n$procedure$\n",
+        "name": "apply_bulk_discount"
+      },
+      {
+        "definition": "CREATE OR REPLACE PROCEDURE public.insert_bulk_customers(IN data json)\n LANGUAGE plpgsql\nAS $procedure$\r\nDECLARE\r\n    item JSON;\r\nBEGIN\r\n    FOR item IN SELECT * FROM json_array_elements(data)\r\n    LOOP\r\n        INSERT INTO customers (full_name, email, phone_number)\r\n        VALUES (\r\n            item->>'full_name',\r\n            item->>'email',\r\n            item->>'phone_number'\r\n        );\r\n    END LOOP;\r\nEND;\r\n$procedure$\n",
+        "name": "insert_bulk_customers"
+      }
+    ],
+    "sequences": [
+      {
+        "name": "customer_id_seq",
+        "owner": "postgres",
+        "used_in": [
+          {
+            "column": "customer_id",
+            "default": "nextval('customer_id_seq'::regclass)",
+            "table": "customers"
+          }
+        ]
+      },
+      {
+        "name": "customer_audit_audit_id_seq",
+        "owner": "postgres",
+        "used_in": [
+          {
+            "column": "audit_id",
+            "default": "nextval('customer_audit_audit_id_seq'::regclass)",
+            "table": "customer_audit"
+          }
+        ]
+      },
+      {
+        "name": "invoice_lines_id_seq",
+        "owner": "postgres",
+        "used_in": [
+          {
+            "column": "id",
+            "default": "nextval('invoice_lines_id_seq'::regclass)",
+            "table": "invoice_lines"
+          }
+        ]
+      },
+      {
+        "name": "payments_id_seq",
+        "owner": "postgres",
+        "used_in": [
+          {
+            "column": "id",
+            "default": "nextval('payments_id_seq'::regclass)",
+            "table": "payments"
+          }
+        ]
+      },
+      {
+        "name": "postpaid_plans_id_seq",
+        "owner": "postgres",
+        "used_in": [
+          {
+            "column": "id",
+            "default": "nextval('postpaid_plans_id_seq'::regclass)",
+            "table": "postpaid_plans"
+          }
+        ]
+      },
+      {
+        "name": "phone_numbers_id_seq",
+        "owner": "postgres",
+        "used_in": [
+          {
+            "column": "id",
+            "default": "nextval('phone_numbers_id_seq'::regclass)",
+            "table": "phone_numbers"
+          }
+        ]
+      },
+      {
+        "name": "subscriptions_id_seq",
+        "owner": "postgres",
+        "used_in": [
+          {
+            "column": "id",
+            "default": "nextval('subscriptions_id_seq'::regclass)",
+            "table": "subscriptions"
+          }
+        ]
+      },
+      {
+        "name": "usage_records_id_seq",
+        "owner": "postgres",
+        "used_in": [
+          {
+            "column": "id",
+            "default": "nextval('usage_records_id_seq'::regclass)",
+            "table": "usage_records"
+          }
+        ]
+      },
+      {
+        "name": "invoices_id_seq",
+        "owner": "postgres",
+        "used_in": [
+          {
+            "column": "id",
+            "default": "nextval('invoices_id_seq'::regclass)",
+            "table": "invoices"
+          }
+        ]
+      },
+      {
+        "name": "tax_rates_id_seq",
+        "owner": "postgres",
+        "used_in": [
+          {
+            "column": "id",
+            "default": "nextval('tax_rates_id_seq'::regclass)",
+            "table": "tax_rates"
+          }
+        ]
+      }
+    ],
+    "tables": {
+      "customer_audit": {
+        "columns": [
+          {
+            "name": "audit_id",
+            "type": "integer",
+            "width": null
+          },
+          {
+            "name": "customer_id",
+            "type": "integer",
+            "width": null
+          },
+          {
+            "name": "action",
+            "type": "text",
+            "width": null
+          },
+          {
+            "name": "changed_at",
+            "type": "timestamp without time zone",
+            "width": null
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE UNIQUE INDEX customer_audit_pkey ON public.customer_audit USING btree (audit_id)",
+            "name": "customer_audit_pkey"
+          }
+        ],
+        "keys": [
+          {
+            "column": "audit_id",
+            "type": "PRIMARY KEY"
+          }
+        ],
+        "triggers": []
+      },
+      "customers": {
+        "columns": [
+          {
+            "name": "customer_id",
+            "type": "integer",
+            "width": null
+          },
+          {
+            "name": "full_name",
+            "type": "character varying",
+            "width": 100
+          },
+          {
+            "name": "email",
+            "type": "text",
+            "width": null
+          },
+          {
+            "name": "phone_number",
+            "type": "character varying",
+            "width": 15
+          },
+          {
+            "name": "signup_date",
+            "type": "timestamp without time zone",
+            "width": null
+          },
+          {
+            "name": "is_active",
+            "type": "boolean",
+            "width": null
+          },
+          {
+            "name": "loyalty_points",
+            "type": "integer",
+            "width": null
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE UNIQUE INDEX customers_pkey ON public.customers USING btree (customer_id)",
+            "name": "customers_pkey"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX customers_email_key ON public.customers USING btree (email)",
+            "name": "customers_email_key"
+          }
+        ],
+        "keys": [
+          {
+            "column": "customer_id",
+            "type": "PRIMARY KEY"
+          },
+          {
+            "column": "email",
+            "type": "UNIQUE"
+          }
+        ],
+        "triggers": [
+          {
+            "definition": "CREATE TRIGGER customer_audit_trigger AFTER INSERT OR UPDATE ON public.customers FOR EACH ROW EXECUTE FUNCTION log_customer_change()",
+            "name": "customer_audit_trigger"
+          }
+        ]
+      },
+      "invoice_lines": {
+        "columns": [
+          {
+            "name": "id",
+            "type": "bigint",
+            "width": null
+          },
+          {
+            "name": "invoice_id",
+            "type": "bigint",
+            "width": null
+          },
+          {
+            "name": "subscription_id",
+            "type": "bigint",
+            "width": null
+          },
+          {
+            "name": "usage_record_id",
+            "type": "bigint",
+            "width": null
+          },
+          {
+            "name": "description",
+            "type": "text",
+            "width": null
+          },
+          {
+            "name": "quantity",
+            "type": "numeric",
+            "width": null
+          },
+          {
+            "name": "unit_price",
+            "type": "numeric",
+            "width": null
+          },
+          {
+            "name": "line_amount",
+            "type": "numeric",
+            "width": null
+          },
+          {
+            "name": "tax_rate",
+            "type": "numeric",
+            "width": null
+          },
+          {
+            "name": "discount",
+            "type": "numeric",
+            "width": null
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE UNIQUE INDEX invoice_lines_pkey ON public.invoice_lines USING btree (id)",
+            "name": "invoice_lines_pkey"
+          }
+        ],
+        "keys": [
+          {
+            "column": "id",
+            "type": "PRIMARY KEY"
+          },
+          {
+            "column": "invoice_id",
+            "type": "FOREIGN KEY"
+          },
+          {
+            "column": "subscription_id",
+            "type": "FOREIGN KEY"
+          },
+          {
+            "column": "usage_record_id",
+            "type": "FOREIGN KEY"
+          }
+        ],
+        "triggers": [
+          {
+            "definition": "CREATE TRIGGER trg_calc_line_amount BEFORE INSERT OR UPDATE ON public.invoice_lines FOR EACH ROW EXECUTE FUNCTION auto_calculate_line_amount()",
+            "name": "trg_calc_line_amount"
+          }
+        ]
+      },
+      "invoices": {
+        "columns": [
+          {
+            "name": "id",
+            "type": "bigint",
+            "width": null
+          },
+          {
+            "name": "customer_id",
+            "type": "bigint",
+            "width": null
+          },
+          {
+            "name": "period_start",
+            "type": "date",
+            "width": null
+          },
+          {
+            "name": "period_end",
+            "type": "date",
+            "width": null
+          },
+          {
+            "name": "generated_at",
+            "type": "timestamp with time zone",
+            "width": null
+          },
+          {
+            "name": "total_before_tax",
+            "type": "numeric",
+            "width": null
+          },
+          {
+            "name": "tax_amount",
+            "type": "numeric",
+            "width": null
+          },
+          {
+            "name": "total_amount",
+            "type": "numeric",
+            "width": null
+          },
+          {
+            "name": "paid",
+            "type": "boolean",
+            "width": null
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE UNIQUE INDEX invoices_pkey ON public.invoices USING btree (id)",
+            "name": "invoices_pkey"
+          }
+        ],
+        "keys": [
+          {
+            "column": "id",
+            "type": "PRIMARY KEY"
+          }
+        ],
+        "triggers": []
+      },
+      "payments": {
+        "columns": [
+          {
+            "name": "id",
+            "type": "bigint",
+            "width": null
+          },
+          {
+            "name": "invoice_id",
+            "type": "bigint",
+            "width": null
+          },
+          {
+            "name": "paid_at",
+            "type": "timestamp with time zone",
+            "width": null
+          },
+          {
+            "name": "amount",
+            "type": "numeric",
+            "width": null
+          },
+          {
+            "name": "method",
+            "type": "character varying",
+            "width": 50
+          },
+          {
+            "name": "status",
+            "type": "character varying",
+            "width": 20
+          },
+          {
+            "name": "reference",
+            "type": "text",
+            "width": null
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE UNIQUE INDEX payments_pkey ON public.payments USING btree (id)",
+            "name": "payments_pkey"
+          }
+        ],
+        "keys": [
+          {
+            "column": "id",
+            "type": "PRIMARY KEY"
+          },
+          {
+            "column": "invoice_id",
+            "type": "FOREIGN KEY"
+          }
+        ],
+        "triggers": [
+          {
+            "definition": "CREATE TRIGGER trg_log_payment_status AFTER UPDATE OF status ON public.payments FOR EACH ROW EXECUTE FUNCTION log_payment_status()",
+            "name": "trg_log_payment_status"
+          }
+        ]
+      },
+      "phone_numbers": {
+        "columns": [
+          {
+            "name": "id",
+            "type": "bigint",
+            "width": null
+          },
+          {
+            "name": "number",
+            "type": "character varying",
+            "width": 32
+          },
+          {
+            "name": "customer_id",
+            "type": "bigint",
+            "width": null
+          },
+          {
+            "name": "active",
+            "type": "boolean",
+            "width": null
+          },
+          {
+            "name": "created_at",
+            "type": "timestamp with time zone",
+            "width": null
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE UNIQUE INDEX phone_numbers_pkey ON public.phone_numbers USING btree (id)",
+            "name": "phone_numbers_pkey"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX phone_numbers_number_key ON public.phone_numbers USING btree (number)",
+            "name": "phone_numbers_number_key"
+          }
+        ],
+        "keys": [
+          {
+            "column": "id",
+            "type": "PRIMARY KEY"
+          },
+          {
+            "column": "number",
+            "type": "UNIQUE"
+          }
+        ],
+        "triggers": []
+      },
+      "postpaid_plans": {
+        "columns": [
+          {
+            "name": "id",
+            "type": "bigint",
+            "width": null
+          },
+          {
+            "name": "name",
+            "type": "text",
+            "width": null
+          },
+          {
+            "name": "monthly_rental",
+            "type": "numeric",
+            "width": null
+          },
+          {
+            "name": "call_per_minute",
+            "type": "numeric",
+            "width": null
+          },
+          {
+            "name": "sms_per_unit",
+            "type": "numeric",
+            "width": null
+          },
+          {
+            "name": "data_per_mb",
+            "type": "numeric",
+            "width": null
+          },
+          {
+            "name": "created_at",
+            "type": "timestamp with time zone",
+            "width": null
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE UNIQUE INDEX postpaid_plans_pkey ON public.postpaid_plans USING btree (id)",
+            "name": "postpaid_plans_pkey"
+          }
+        ],
+        "keys": [
+          {
+            "column": "id",
+            "type": "PRIMARY KEY"
+          }
+        ],
+        "triggers": []
+      },
+      "subscriptions": {
+        "columns": [
+          {
+            "name": "id",
+            "type": "bigint",
+            "width": null
+          },
+          {
+            "name": "customer_id",
+            "type": "bigint",
+            "width": null
+          },
+          {
+            "name": "phone_number_id",
+            "type": "bigint",
+            "width": null
+          },
+          {
+            "name": "plan_id",
+            "type": "bigint",
+            "width": null
+          },
+          {
+            "name": "start_date",
+            "type": "date",
+            "width": null
+          },
+          {
+            "name": "end_date",
+            "type": "date",
+            "width": null
+          },
+          {
+            "name": "active",
+            "type": "boolean",
+            "width": null
+          },
+          {
+            "name": "created_at",
+            "type": "timestamp with time zone",
+            "width": null
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE UNIQUE INDEX subscriptions_pkey ON public.subscriptions USING btree (id)",
+            "name": "subscriptions_pkey"
+          }
+        ],
+        "keys": [
+          {
+            "column": "id",
+            "type": "PRIMARY KEY"
+          },
+          {
+            "column": "phone_number_id",
+            "type": "FOREIGN KEY"
+          },
+          {
+            "column": "plan_id",
+            "type": "FOREIGN KEY"
+          }
+        ],
+        "triggers": []
+      },
+      "tax_rates": {
+        "columns": [
+          {
+            "name": "id",
+            "type": "smallint",
+            "width": null
+          },
+          {
+            "name": "name",
+            "type": "text",
+            "width": null
+          },
+          {
+            "name": "rate",
+            "type": "numeric",
+            "width": null
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE UNIQUE INDEX tax_rates_pkey ON public.tax_rates USING btree (id)",
+            "name": "tax_rates_pkey"
+          }
+        ],
+        "keys": [
+          {
+            "column": "id",
+            "type": "PRIMARY KEY"
+          }
+        ],
+        "triggers": []
+      },
+      "usage_records": {
+        "columns": [
+          {
+            "name": "id",
+            "type": "bigint",
+            "width": null
+          },
+          {
+            "name": "subscription_id",
+            "type": "bigint",
+            "width": null
+          },
+          {
+            "name": "usage_type",
+            "type": "character varying",
+            "width": 10
+          },
+          {
+            "name": "usage_ts",
+            "type": "timestamp with time zone",
+            "width": null
+          },
+          {
+            "name": "duration_seconds",
+            "type": "integer",
+            "width": null
+          },
+          {
+            "name": "quantity",
+            "type": "numeric",
+            "width": null
+          },
+          {
+            "name": "unit_price",
+            "type": "numeric",
+            "width": null
+          },
+          {
+            "name": "charged_amount",
+            "type": "numeric",
+            "width": null
+          },
+          {
+            "name": "billed",
+            "type": "boolean",
+            "width": null
+          },
+          {
+            "name": "created_at",
+            "type": "timestamp with time zone",
+            "width": null
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE UNIQUE INDEX usage_records_pkey ON public.usage_records USING btree (id)",
+            "name": "usage_records_pkey"
+          },
+          {
+            "definition": "CREATE INDEX idx_usage_subscription_ts ON public.usage_records USING btree (subscription_id, usage_ts)",
+            "name": "idx_usage_subscription_ts"
+          }
+        ],
+        "keys": [
+          {
+            "column": "id",
+            "type": "PRIMARY KEY"
+          },
+          {
+            "column": "subscription_id",
+            "type": "FOREIGN KEY"
+          }
+        ],
+        "triggers": []
+      }
+    },
+    "views": []
+  },
+  "schema_version": "v20251106",
+  "timestamp": "2025-11-06T20:10:44.044398+05:30"
+}
